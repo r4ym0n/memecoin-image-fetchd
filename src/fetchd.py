@@ -19,6 +19,7 @@ import argparse
 import hashlib
 import ipaddress
 import json
+import logging
 import os
 import queue
 import re
@@ -32,6 +33,7 @@ import urllib.request
 from dataclasses import dataclass
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
+log = logging.getLogger("fetchd")
 UA = {"User-Agent": "meme-image-fetchd/0.1"}
 MAX_IMAGE_BYTES = 5 * 1024 * 1024
 CID_RE = re.compile(r"^(Qm[1-9A-HJ-NP-Za-km-z]{44}|baf[a-z2-7]{20,}|bafk[a-z2-7]{20,})")
@@ -92,6 +94,19 @@ def split_ipfs_ref(ref):
 
 def cid_from_ref(ref):
     return split_ipfs_ref(ref)[0]
+
+
+def describe_ref(ref):
+    cid = cid_from_ref(ref)
+    if cid:
+        return "cid:" + cid[:12]
+    try:
+        host = urllib.parse.urlparse(ref).netloc
+        if host:
+            return "url:" + host
+    except ValueError as e:
+        log.debug("describe_ref failed error=%s", str(e)[:80])
+    return "empty"
 
 
 def looks_like_image(body, content_type=""):
@@ -243,22 +258,32 @@ def ipfs_pin(api_base, cid):
     ipfs_api(api_base, "pin/add?" + urllib.parse.urlencode({"arg": cid}), data=b"", timeout=60)
 
 
-def ipfs_present(api_base, cid):
+def ipfs_block_size(api_base, cid):
     try:
-        ipfs_api(api_base, "block/stat?" + urllib.parse.urlencode({"arg": cid, "offline": "true"}),
-                 data=b"", timeout=5)
-        return True
+        raw = ipfs_api(api_base, "block/stat?" + urllib.parse.urlencode({"arg": cid, "offline": "true"}),
+                       data=b"", timeout=5)
+        return json.loads(raw.decode("utf-8", "replace")).get("Size")
     except Exception:  # noqa: BLE001
-        return False
+        return None
+
+
+def ipfs_present(api_base, cid):
+    return ipfs_block_size(api_base, cid) is not None
 
 
 def wait_ipfs(api_base, timeout=90):
     deadline = time.time() + timeout
+    waiting = False
     while True:
         try:
             ipfs_api(api_base, "id", data=b"", timeout=5)
+            if waiting:
+                log.info("ipfs api ready")
             return
         except Exception as e:
+            if not waiting:
+                log.info("waiting for ipfs api: %s", str(e)[:120])
+                waiting = True
             if time.time() >= deadline:
                 raise RuntimeError(f"ipfs api not ready after {timeout}s: {e}") from e
             time.sleep(1)
@@ -445,10 +470,11 @@ class Processor:
             urls.append((f"fallback-{i}", gateway.rstrip("/") + ipfs_path))
         uniq = []
         seen = set()
-        for name, url in urls:
+        for item in urls:
+            _name, url = item[:2]
             if url not in seen:
                 seen.add(url)
-                uniq.append((name, url))
+                uniq.append(item)
         return race_get(uniq, timeout=self.args.race_timeout)
 
     def fetch_metadata(self, cand):
@@ -501,9 +527,9 @@ class Processor:
                     ipfs_pin(self.args.ipfs_api, cid)
                 except Exception as e:  # noqa: BLE001
                     self.store.incr("repin_errors")
-                    print(f"repin {cid} failed: {str(e)[:120]}", flush=True)
-                self.finish(cand, key, "ok", cid=cid, nbytes=prior[2] if prior else 0,
-                                      source_url=ref)
+                    log.warning("repin failed cid=%s error=%s", cid, str(e)[:120])
+                nbytes = prior[2] if prior else (ipfs_block_size(self.args.ipfs_api, cid) or 0)
+                self.finish(cand, key, "ok", cid=cid, nbytes=nbytes, source_url=ref)
                 self.store.incr("images_local_hit")
                 return True
             r = self.fetch_ipfs(cid, ref, cand.upstream_gateway)
@@ -553,18 +579,32 @@ def worker(q, args, store):
 
     while True:
         cand = q.get()
+        t0 = time.time()
         try:
             ok = proc.process(cand)
             dedup_key = cand.source + ":" + (cand.event_key or cand.key)
+            row = store.token_get(cand.chain, cand.token or cand.key) or {}
+            image_row = store.image_row(row.get("image_key") or "") if row else None
+            nbytes = image_row[2] if image_row else ""
+            image_error = image_row[3] if image_row else ""
+            elapsed_ms = int((time.time() - t0) * 1000)
             if ok:
                 attempts.pop(dedup_key, None)
+                log.info("image ok chain=%s token=%s symbol=%s cid=%s bytes=%s ms=%d",
+                         cand.chain, (cand.token or cand.key)[:80], cand.symbol[:40],
+                         (row.get("cid") or "")[:16], nbytes, elapsed_ms)
             else:
                 n = attempts.get(dedup_key, 0) + 1
                 attempts[dedup_key] = n
+                log.warning("image failed chain=%s token=%s symbol=%s error=%s ms=%d retry=%d/%d",
+                            cand.chain, (cand.token or cand.key)[:80], cand.symbol[:40],
+                            (image_error or row.get("error") or "")[:120], elapsed_ms, n, args.retry_max)
                 if n <= args.retry_max:
                     threading.Timer(args.retry_delay * n, retry_later, args=(cand,)).start()
-        except Exception as e:  # noqa: BLE001
+        except Exception as e:
             store.incr("worker_errors")
+            log.exception("worker error chain=%s token=%s",
+                          cand.chain, (cand.token or cand.key)[:80])
             store.image_done("err:" + cand.key, "failed", error=type(e).__name__ + ":" + str(e)[:120])
             store.token_done(cand, "err:" + cand.key, "failed")
         finally:
@@ -578,9 +618,14 @@ def emit_candidate(q, store, source_name, cand):
     try:
         q.put_nowait(cand)
         store.incr(source_name + "_emitted")
+        log.info("candidate source=%s chain=%s token=%s symbol=%s image=%s metadata=%s",
+                 cand.source, cand.chain, (cand.token or cand.key)[:80], cand.symbol[:40],
+                 describe_ref(cand.image_ref), describe_ref(cand.metadata_ref))
         return True
     except queue.Full:
         store.incr("queue_dropped")
+        log.warning("queue full; dropped candidate source=%s chain=%s token=%s",
+                    cand.source, cand.chain, (cand.token or cand.key)[:80])
         return False
 
 
@@ -593,9 +638,11 @@ class PollingSource(threading.Thread):
         self.last_error = ""
 
     def emit(self, cand):
-        emit_candidate(self.q, self.store, self.name, cand)
+        return emit_candidate(self.q, self.store, self.name, cand)
 
     def run(self):
+        log.info("source started name=%s interval=%ss", self.name, self.interval)
+        last_error_log = 0.0
         while True:
             try:
                 self.tick()
@@ -603,6 +650,9 @@ class PollingSource(threading.Thread):
             except Exception as e:  # noqa: BLE001
                 self.last_error = type(e).__name__ + ":" + str(e)[:160]
                 self.store.incr(self.name + "_errors")
+                if time.time() - last_error_log > 30:
+                    log.warning("source error name=%s error=%s", self.name, self.last_error)
+                    last_error_log = time.time()
             time.sleep(self.interval)
 
     def tick(self):
@@ -688,7 +738,9 @@ class BscFlapSource(PollingSource):
             "fromBlock": hex(from_block),
             "toBlock": hex(cur),
         }])
+        first_scan = self.next_from is None
         self.next_from = cur + 1
+        emitted = 0
         for ev in logs:
             ev_key = "{}:{}".format(ev.get("transactionHash", ""), ev.get("logIndex", "0x0"))
             if ev_key in self.seen_events:
@@ -697,8 +749,12 @@ class BscFlapSource(PollingSource):
             if len(self.seen_events) > 20000:
                 self.seen_events = set(list(self.seen_events)[-10000:])
             cand = flap_candidate_from_log(ev)
-            if cand:
-                self.emit(cand)
+            if cand and self.emit(cand):
+                emitted += 1
+        if first_scan:
+            log.info("bsc initial scan from=%d to=%d logs=%d emitted=%d", from_block, cur, len(logs), emitted)
+        elif emitted:
+            log.info("bsc scan from=%d to=%d logs=%d emitted=%d", from_block, cur, len(logs), emitted)
 
 
 class BscFlapWSSource(threading.Thread):
@@ -719,7 +775,7 @@ class BscFlapWSSource(threading.Thread):
             except Exception as e:  # noqa: BLE001
                 self.last_error = type(e).__name__ + ":" + str(e)[:160]
                 self.store.incr("bsc_ws_errors")
-                print(f"bsc ws reconnect after {str(e)[:120]}", flush=True)
+                log.warning("bsc ws reconnect error=%s", str(e)[:120])
                 time.sleep(3)
 
     async def listen(self):
@@ -729,6 +785,7 @@ class BscFlapWSSource(threading.Thread):
             payload = {"jsonrpc": "2.0", "id": 1, "method": "eth_subscribe",
                        "params": ["logs", {"address": FLAP_PORTAL, "topics": [FLAP_TOPIC0]}]}
             await ws.send(json.dumps(payload))
+            log.info("bsc ws subscribed")
             async for raw in ws:
                 msg = json.loads(raw)
                 result = (msg.get("params") or {}).get("result")
@@ -757,7 +814,7 @@ class PumpPortalWSSource(threading.Thread):
             except Exception as e:  # noqa: BLE001
                 self.last_error = type(e).__name__ + ":" + str(e)[:160]
                 self.store.incr("solana_ws_errors")
-                print(f"solana ws reconnect after {str(e)[:120]}", flush=True)
+                log.warning("solana ws reconnect error=%s", str(e)[:120])
                 time.sleep(3)
 
     async def listen(self):
@@ -765,12 +822,13 @@ class PumpPortalWSSource(threading.Thread):
         async with websockets.connect(self.wss_url, ping_interval=20, ping_timeout=20,
                                       max_size=2 * 1024 * 1024) as ws:
             await ws.send(json.dumps({"method": "subscribeNewToken"}))
+            log.info("solana ws subscribed")
             async for raw in ws:
                 try:
                     event = json.loads(raw)
                 except Exception as e:  # noqa: BLE001
                     self.store.incr("solana_ws_bad_json")
-                    print(f"solana ws bad json: {str(e)[:120]}", flush=True)
+                    log.warning("solana ws bad json error=%s", str(e)[:120])
                     continue
                 if event.get("type") and not event.get("txType"):
                     continue
@@ -814,6 +872,17 @@ class FourMemeSource(PollingSource):
         self.limit = limit
         self.base_url = base_url.rstrip("/")
         super().__init__("fourmeme", interval, q, store)
+
+
+def heartbeat(args, store, q):
+    while True:
+        snap = store.snapshot()
+        counters = snap["counters"]
+        errors = sum(v for k, v in counters.items() if k.endswith("_errors"))
+        log.info("heartbeat queue=%d candidates=%d images_ok=%d images_failed=%d retries=%d errors=%d",
+                 q.qsize(), snap["candidates"], snap["images"].get("ok", 0),
+                 snap["images"].get("failed", 0), counters.get("retries_scheduled", 0), errors)
+        time.sleep(args.log_heartbeat_interval)
 
 
 def make_health(args, store, q, started, sources):
@@ -894,6 +963,8 @@ def parse_args():
     ap.add_argument("--queue-size", type=int, default=int(os.environ.get("QUEUE_SIZE", "500")))
     ap.add_argument("--retry-max", type=int, default=int(os.environ.get("RETRY_MAX", "2")))
     ap.add_argument("--retry-delay", type=float, default=float(os.environ.get("RETRY_DELAY", "15")))
+    ap.add_argument("--log-heartbeat-interval", type=float,
+                    default=float(os.environ.get("LOG_HEARTBEAT_INTERVAL", "60")))
     ap.add_argument("--fetch-timeout", type=float, default=float(os.environ.get("FETCH_TIMEOUT", "20")))
     ap.add_argument("--race-timeout", type=float, default=float(os.environ.get("RACE_TIMEOUT", "25")))
     ap.add_argument("--ipfs-fallback-gateways",
@@ -920,8 +991,11 @@ def parse_args():
 
 
 def main():
+    logging.basicConfig(level=os.environ.get("LOG_LEVEL", "INFO").upper(),
+                        format="%(asctime)s %(levelname)s %(name)s %(message)s")
     args = parse_args()
     args.ipfs_fallback_gateways = [x.strip() for x in args.ipfs_fallback_gateways.split(",") if x.strip()]
+    log.info("starting fetchd workers=%d queue=%d", args.workers, args.queue_size)
     wait_ipfs(args.ipfs_api)
     store = Store(args.state)
     q = queue.Queue(maxsize=args.queue_size)
@@ -950,9 +1024,10 @@ def main():
                                             base_url=args.chord_base, tags=rh_tags))
     for src in sources:
         src.start()
+    threading.Thread(target=heartbeat, args=(args, store, q), daemon=True, name="heartbeat").start()
     server = make_health(args, store, q, started, sources)
-    print("meme-image-fetchd listening on {}:{}; sources={}".format(
-        args.bind, args.port, ",".join(x.name for x in sources)), flush=True)
+    log.info("api listening bind=%s port=%d sources=%s", args.bind, args.port,
+             ",".join(x.name for x in sources))
     server.serve_forever()
 
 

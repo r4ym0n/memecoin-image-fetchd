@@ -149,3 +149,19 @@ def test_public_url_guard():
     assert fetchd.public_url_error("http://localhost/x") == "non_public_ip"
     assert fetchd.public_url_error("file:///etc/passwd") == "bad_url"
     assert fetchd.http_get("http://127.0.0.1:9/", untrusted=True).error == "non_public_ip"
+
+
+def test_fetch_ipfs_accepts_mixed_candidate_shapes(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+
+    def fake_http_get(url, timeout=1, max_bytes=1024, untrusted=False):
+        return fetchd.FetchResult(0, b"", 1, "offline")
+
+    monkeypatch.setattr(fetchd, "http_get", fake_http_get)
+    store = fetchd.Store(str(tmp_path / "state.sqlite"))
+    args = SimpleNamespace(ipfs_api="", ipfs_gateway="http://node", race_timeout=0.01,
+                           fetch_timeout=1, ipfs_fallback_gateways=["http://fallback"])
+    proc = fetchd.Processor(args, store)
+    result = proc.fetch_ipfs(CID, "https://ipfs.io/ipfs/" + CID, "https://upstream")
+    assert result.status == 0
+    assert result.error == "offline"

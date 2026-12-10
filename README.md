@@ -28,6 +28,18 @@ curl http://127.0.0.1:8711/health | jq
 curl http://127.0.0.1:8711/images?limit=20 | jq
 ```
 
+日志里应该持续看到三类行：新币 `candidate`、处理结果 `image ok/failed`、周期 `heartbeat`。如果长时间一行都没有，说明容器/进程异常，不是“没有新币”。
+
+示例：
+
+```text
+2026-12-10 09:10:18 INFO fetchd bsc ws subscribed
+2026-12-10 09:10:30 INFO fetchd candidate source=bsc-flap chain=bsc token=0xbd0e... symbol=羴羴 image=empty metadata=cid:bafkreidievn
+2026-12-10 09:10:30 INFO fetchd image ok chain=bsc token=0xbd0e... symbol=羴羴 cid=bafkreidhcef bytes=248210 ms=155
+2026-12-10 09:11:17 INFO fetchd heartbeat queue=0 candidates=143 images_ok=73 images_failed=0 retries=0 errors=0
+```
+
+
 停止：
 
 ```bash
@@ -81,6 +93,8 @@ docker compose down -v
 | `WORKERS` | `4` | 并发取图 worker 数 |
 | `QUEUE_SIZE` | `500` | 内存队列长度，满了丢弃并计数 |
 | `RETRY_MAX` / `RETRY_DELAY` | `2` / `15` | 取图失败后的内存重试次数与基础秒数 |
+| `LOG_LEVEL` | `INFO` | 日志级别 |
+| `LOG_HEARTBEAT_INTERVAL` | `60` | 无新币时也输出 heartbeat 的间隔秒数 |
 | `FETCH_TIMEOUT` / `RACE_TIMEOUT` | `20` / `25` | 单源/并发 race 超时秒数 |
 | `IPFS_FALLBACK_GATEWAYS` | `https://gateway.pinata.cloud` | IPFS 图片 race 的额外 gateway，逗号分隔；设空可关闭 |
 | `PUBLIC_GATEWAY` | `http://127.0.0.1:8088` | `/tokens` API 返回 `gateway_url` 时使用 |
