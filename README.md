@@ -142,3 +142,4 @@ uv run --no-project --with pytest --with websockets==15.0.1 python -m pytest -q 
 - Four.meme 公开 API 可能被 Cloudflare 或地域策略拦截，所以默认关闭。
 - Robinhood Chain 目前依赖 Chord 榜单轮询；如果后续有链上 contract/event 或官方 API，应新增独立 adapter。
 - Kubo 默认没有跨节点集群协调。多台机器部署时，每台 fetchd 只会 pin 到本机 Kubo；要统一 pin 调度需要 IPFS Cluster 或在每台节点各跑一套。
+- 当前没有自动 TTL/eviction：pin 会持续增长，生产部署需要按磁盘容量补 retention 策略或定时清理。
