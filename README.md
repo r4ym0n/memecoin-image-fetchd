@@ -12,6 +12,21 @@ token/image CID 已提前 pin 到本地 Kubo
 
 IPFS 不是 CDN；它解决的是**冷启动提前**和**本地热缓存**。生产环境仍建议在 gateway 前放 Nginx proxy cache 或未来接对象存储/CDN。
 
+## 当前架构
+
+![memecoin-image-fetchd architecture](docs/architecture.svg)
+
+可编辑 drawio 源文件：[`docs/architecture.drawio`](docs/architecture.drawio)。
+
+核心链路：
+
+1. BSC / Solana / Robinhood 信号进入各自的 source adapter，统一转成 candidate。
+2. candidate 进入有界内存队列，worker 解析 metadata、校验图片并做失败重试。
+3. IPFS 图片用本地 Kubo gateway、上游专用 gateway、fallback gateway 并发 race；成功后 pin 原 CID。
+4. 普通 HTTPS 图片下载校验后 `ipfs add --pin`，生成本地 CID。
+5. SQLite 记录 dedupe、token→CID、counters 和处理结果。
+6. 消费方通过 fetchd `:8711` 查 token→CID；真实图片流量走 Kubo `:8088`，命中已预热 block。
+
 ## 一键启动
 
 ```bash
