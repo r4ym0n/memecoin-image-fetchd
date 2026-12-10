@@ -132,7 +132,7 @@ def test_processor_ipfs_pin_smoke(tmp_path):
     try:
         store = fetchd.Store(str(tmp_path / "state.sqlite"))
         args = SimpleNamespace(ipfs_api=base, ipfs_gateway=base, race_timeout=2,
-                               fetch_timeout=2, ipfs_fallback_gateways=[])
+                               fetch_timeout=2, ipfs_fallback_gateways=[], pin_wait=2)
         cand = fetchd.Candidate("test", "solana", "mint", "mint", "SYM",
                                 image_ref="ipfs://" + CID)
         fetchd.Processor(args, store).process(cand)

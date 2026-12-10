@@ -22,10 +22,23 @@ IPFS 不是 CDN；它解决的是**冷启动提前**和**本地热缓存**。生
 
 1. BSC / Solana / Robinhood 信号进入各自的 source adapter，统一转成 candidate。
 2. candidate 进入有界内存队列，worker 解析 metadata、校验图片并做失败重试。
-3. IPFS 图片用本地 Kubo gateway、上游专用 gateway、fallback gateway 并发 race；成功后 pin 原 CID。
+3. IPFS 图片走**双通道预热**：CID 一出来立刻后台 `ipfs pin add`（本地节点马上开始 bitswap 拉取，缓存抢先），同时本地 Kubo gateway、上游专用 gateway、fallback gateway 并发 race 求快速字节；成功以 pin 完成为准。race 全失败时 pin 通道还能兜底。
 4. 普通 HTTPS 图片下载校验后 `ipfs add --pin`，生成本地 CID。
 5. SQLite 记录 dedupe、token→CID、counters 和处理结果。
 6. 消费方通过 fetchd `:8711` 查 token→CID；真实图片流量走 Kubo `:8088`，命中已预热 block。
+
+## Kubo 节点调优
+
+`compose.yaml` 里的 `ipfs-init` 一次性容器会在 daemon 启动前幂等写入以下配置（每次 `compose up` 都会重新 apply）：
+
+| 配置 | 值 | 理由 |
+|---|---|---|
+| `Routing.AcceleratedDHTClient` | `true` | provider discovery 是冷启动大头，加速客户端 DHT 查询 |
+| `Datastore.BloomFilterSize` | `134217728`（128MiB） | block 存在性走内存过滤器，本地读不查磁盘 |
+| `Swarm.ConnMgr.HighWater/LowWater` | `2000/600` | 高并发预热下避免连接被剪后反复重连 |
+| `Swarm.DisableNatPortMap` | `true` | 容器在 docker NAT 后，upnp 无意义 |
+
+中期还能做：自建 [someguy](https://github.com/ipfs/someguy) delegated router 缓存 provider 查询结果；如果确认有稳定大 provider，再配 `Peering.Peers` 固定连接。
 
 ## 一键启动
 

@@ -458,6 +458,50 @@ class Processor:
         self.args = args
         self.store = store
 
+    def start_pin(self, cid):
+        """后台立即触发 kubo pin/add：本地节点马上开始 bitswap 拉取（缓存抢先），
+        与 HTTP race 并行。返回 (thread, result_box)，调用方用 wait_pin 收尾。"""
+        if not self.args.ipfs_api or not cid:
+            return None
+        box = {}
+
+        def run():
+            try:
+                ipfs_pin(self.args.ipfs_api, cid)
+                box["ok"] = True
+            except Exception as e:  # noqa: BLE001
+                box["ok"] = False
+                box["error"] = str(e)[:120]
+
+        t = threading.Thread(target=run, daemon=True)
+        t.start()
+        return (t, box)
+
+    def wait_pin(self, pin, cid, timeout):
+        """等 pin 通道完成。返回 (ok, error)。
+        超时但 blocks 已在本地时补一次短 pin：pin/add 对已本地化内容会立即完成。"""
+        if pin is None:
+            return False, "pin_disabled"
+        t, box = pin
+        t.join(timeout)
+        if box.get("ok"):
+            return True, ""
+        if t.is_alive() and ipfs_present(self.args.ipfs_api, cid):
+            try:
+                ipfs_pin(self.args.ipfs_api, cid)
+                return True, ""
+            except Exception as e:  # noqa: BLE001
+                return False, "pin:" + str(e)[:100]
+        if t.is_alive():
+            return False, "pin_timeout"
+        return False, "pin:" + str(box.get("error", "unknown"))[:100]
+
+    def local_image(self, cid, ref=""):
+        """从本地 gateway 读回已 pin 内容做图片校验。"""
+        _, path = split_ipfs_ref(ref)
+        url = self.args.ipfs_gateway.rstrip("/") + "/ipfs/" + cid + path
+        return http_get(url, timeout=15)
+
     def fetch_ipfs(self, cid, original_ref="", upstream_gateway=""):
         _, path = split_ipfs_ref(original_ref)
         ipfs_path = "/ipfs/" + cid + path
@@ -481,6 +525,7 @@ class Processor:
         ref = cand.metadata_ref
         cid = cid_from_ref(ref)
         if cid:
+            self.start_pin(cid)  # metadata 也提前预热，fire-and-forget
             r = self.fetch_ipfs(cid, ref, cand.upstream_gateway)
         else:
             r = http_get(ref, timeout=self.args.fetch_timeout, max_bytes=1024 * 1024, untrusted=True)
@@ -532,20 +577,27 @@ class Processor:
                 self.finish(cand, key, "ok", cid=cid, nbytes=nbytes, source_url=ref)
                 self.store.incr("images_local_hit")
                 return True
+            pin = self.start_pin(cid)  # 双通道：事件一出立即让本地 kubo 开始 bitswap 拉取
             r = self.fetch_ipfs(cid, ref, cand.upstream_gateway)
             if r.status == 200 and looks_like_image(r.body, r.content_type):
-                try:
-                    ipfs_pin(self.args.ipfs_api, cid)
-                except Exception as e:  # noqa: BLE001
+                ok, perr = self.wait_pin(pin, cid, self.args.pin_wait)
+                if not ok:
                     self.finish(cand, key, "failed", cid=cid, nbytes=len(r.body),
-                                          error="pin:" + str(e)[:120], source_url=ref)
+                                          error=perr[:180], source_url=ref)
                     return False
                 self.finish(cand, key, "ok", cid=cid, nbytes=len(r.body), source_url=ref)
                 return True
-            else:
-                err = r.error or ("bad_image" if r.status == 200 else f"fetch_http_{r.status}")
-                self.finish(cand, key, "failed", cid=cid, nbytes=len(r.body),
-                                      error=err[:180], source_url=ref)
+            # race 失败/非图片：pin 通道是最后希望，它完成后 blocks 已在本地
+            ok, _perr = self.wait_pin(pin, cid, self.args.pin_wait)
+            if ok:
+                lr = self.local_image(cid, ref)
+                if lr.status == 200 and looks_like_image(lr.body, lr.content_type):
+                    self.finish(cand, key, "ok", cid=cid, nbytes=len(lr.body), source_url=ref)
+                    self.store.incr("images_pin_rescued")
+                    return True
+            err = r.error or ("bad_image" if r.status == 200 else f"fetch_http_{r.status}")
+            self.finish(cand, key, "failed", cid=cid, nbytes=len(r.body),
+                                  error=err[:180], source_url=ref)
             return False
 
         r = http_get(ref, timeout=self.args.fetch_timeout, untrusted=True)
@@ -967,6 +1019,7 @@ def parse_args():
                     default=float(os.environ.get("LOG_HEARTBEAT_INTERVAL", "60")))
     ap.add_argument("--fetch-timeout", type=float, default=float(os.environ.get("FETCH_TIMEOUT", "20")))
     ap.add_argument("--race-timeout", type=float, default=float(os.environ.get("RACE_TIMEOUT", "25")))
+    ap.add_argument("--pin-wait", type=float, default=float(os.environ.get("PIN_WAIT", "45")))
     ap.add_argument("--ipfs-fallback-gateways",
                     default=os.environ.get("IPFS_FALLBACK_GATEWAYS", "https://gateway.pinata.cloud"))
     ap.add_argument("--bsc-rpc", default=os.environ.get("BSC_RPC", BSC_RPC))

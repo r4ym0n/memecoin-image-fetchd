@@ -3,7 +3,26 @@ services:
     container_name: memecoin-image-ipfs
     image: ipfs/kubo:v0.43.2
     restart: unless-stopped
-    command: ["daemon", "--migrate=true", "--enable-gc", "--agent-version-suffix=docker"]
+    # daemon 启动前在同一容器内幂等写入调优配置（此时无 repo.lock 冲突），再 exec 官方入口。
+    entrypoint: ["/bin/sh", "-c"]
+    command:
+      - |
+        set -e
+        export IPFS_PATH=/data/ipfs
+        if [ ! -f "$$IPFS_PATH/config" ]; then
+          ipfs init --profile server >/dev/null
+        fi
+        # AcceleratedDHTClient：provider discovery 是冷启动大头，加速客户端 DHT 查询（0.21+ 在 Routing 下）
+        ipfs config --json Routing.AcceleratedDHTClient true
+        # bloom filter：本地 block 存在性走内存过滤器，避免每次读都查磁盘（128MiB）
+        ipfs config --json Datastore.BloomFilterSize 134217728
+        # ConnMgr：预热高并发场景避免连接被剪后反复重连
+        ipfs config --json Swarm.ConnMgr '{"Type":"basic","LowWater":600,"HighWater":2000,"GracePeriod":"20s"}'
+        # 容器在 docker NAT 后面，upnp 无意义
+        ipfs config --json Swarm.DisableNatPortMap true
+        # config 以 root 写入会重写为 root 属主；daemon 以 ipfs(1000:100) 运行，归还属主（镜像里无 ipfs 组，用数字 uid:gid）
+        chown -R 1000:100 "$$IPFS_PATH" 2>/dev/null || true
+        exec /sbin/tini -- /usr/local/bin/start_ipfs daemon --migrate=true --enable-gc --agent-version-suffix=docker
     volumes:
       - ipfs-repo:/data/ipfs
     ports:
@@ -35,6 +54,7 @@ services:
       LOG_HEARTBEAT_INTERVAL: ${LOG_HEARTBEAT_INTERVAL:-60}
       FETCH_TIMEOUT: ${FETCH_TIMEOUT:-20}
       RACE_TIMEOUT: ${RACE_TIMEOUT:-25}
+      PIN_WAIT: ${PIN_WAIT:-45}
       IPFS_FALLBACK_GATEWAYS: ${IPFS_FALLBACK_GATEWAYS-https://gateway.pinata.cloud}
 
       ENABLE_BSC: ${ENABLE_BSC:-1}
