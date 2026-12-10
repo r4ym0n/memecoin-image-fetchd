@@ -1,0 +1,65 @@
+services:
+  ipfs:
+    container_name: memecoin-image-ipfs
+    image: ipfs/kubo:v0.43.2
+    restart: unless-stopped
+    command: ["daemon", "--migrate=true", "--enable-gc", "--agent-version-suffix=docker"]
+    volumes:
+      - ipfs-repo:/data/ipfs
+    ports:
+      # 本地图片网关：http://127.0.0.1:8088/ipfs/<cid>
+      - "127.0.0.1:8088:8080"
+      # 取图只需要出向拨号；如确实要让外部 peer 回连，再显式打开 4001。
+      # - "4001:4001"
+
+  fetchd:
+    container_name: memecoin-image-fetchd
+    image: memecoin-image-fetchd:0.1.0
+    build: .
+    restart: unless-stopped
+    depends_on:
+      - ipfs
+    volumes:
+      - fetchd-data:/data
+    environment:
+      IPFS_API: http://ipfs:5001
+      IPFS_GATEWAY: http://ipfs:8080
+      PUBLIC_GATEWAY: ${PUBLIC_GATEWAY:-http://127.0.0.1:8088}
+      STATE_DB: /data/memecoin-image-fetchd.sqlite
+      PORT: "8711"
+      WORKERS: ${WORKERS:-4}
+      QUEUE_SIZE: ${QUEUE_SIZE:-500}
+      RETRY_MAX: ${RETRY_MAX:-2}
+      RETRY_DELAY: ${RETRY_DELAY:-15}
+      FETCH_TIMEOUT: ${FETCH_TIMEOUT:-20}
+      RACE_TIMEOUT: ${RACE_TIMEOUT:-25}
+      IPFS_FALLBACK_GATEWAYS: ${IPFS_FALLBACK_GATEWAYS:-https://gateway.pinata.cloud}
+
+      ENABLE_BSC: ${ENABLE_BSC:-1}
+      ENABLE_SOLANA: ${ENABLE_SOLANA:-1}
+      ENABLE_ROBINHOOD: ${ENABLE_ROBINHOOD:-1}
+      ENABLE_FOURMEME: ${ENABLE_FOURMEME:-0}
+
+      BSC_RPC: ${BSC_RPC:-https://bsc-rpc.publicnode.com}
+      BSC_WSS: ${BSC_WSS:-}
+      BSC_LOOKBACK: ${BSC_LOOKBACK:-1200}
+      FOURMEME_API_BASE: ${FOURMEME_API_BASE:-https://four.meme/meme-api/v1}
+      FOURMEME_INTERVAL: ${FOURMEME_INTERVAL:-15}
+
+      PUMPPORTAL_WS: ${PUMPPORTAL_WS:-}
+      SOLANA_CHORD_POLL: ${SOLANA_CHORD_POLL:-1}
+      SOLANA_INTERVAL: ${SOLANA_INTERVAL:-10}
+      ROBINHOOD_INTERVAL: ${ROBINHOOD_INTERVAL:-60}
+      ROBINHOOD_TAGS: ${ROBINHOOD_TAGS:-meme}
+      CHORD_BASE_URL: ${CHORD_BASE_URL:-https://api.getchord.xyz}
+    ports:
+      - "127.0.0.1:8711:8711"
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8711/health', timeout=5).read()"]
+      interval: 60s
+      timeout: 8s
+      retries: 3
+
+volumes:
+  ipfs-repo:
+  fetchd-data:
