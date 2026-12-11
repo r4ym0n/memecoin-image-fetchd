@@ -20,12 +20,31 @@ IPFS 不是 CDN；它解决的是**冷启动提前**和**本地热缓存**。生
 
 核心链路：
 
-1. BSC / Solana / Robinhood 信号进入各自的 source adapter，统一转成 candidate。
+1. BSC / Solana / Robinhood 信号进入各自的 source adapter，统一转成 candidate。发射台原生 WS 优先，链上事件和榜单轮询互补；同一 token 多路到达时只处理先到的那一路，后到的记录落后毫秒数（`/health` 的 `source_race`）。
 2. candidate 进入有界内存队列，worker 解析 metadata、校验图片并做失败重试。
-3. IPFS 图片走**双通道预热**：CID 一出来立刻后台 `ipfs pin add`（本地节点马上开始 bitswap 拉取，缓存抢先），同时本地 Kubo gateway、上游专用 gateway、fallback gateway 并发 race 求快速字节；成功以 pin 完成为准。race 全失败时 pin 通道还能兜底。
+3. IPFS 两跳都预热：metadata CID → JSON 里的 `image` → 图片 CID。每一跳都是「后台 `pin add` + 并发取可校验字节直接写入 Kubo」，见下方「IPFS 预热流程」。
 4. 普通 HTTPS 图片下载校验后 `ipfs add --pin`，生成本地 CID。
 5. SQLite 记录 dedupe、token→CID、counters 和处理结果。
 6. 消费方通过 fetchd `:8711` 查 token→CID；真实图片流量走 Kubo `:8088`，命中已预热 block。
+
+## IPFS 预热流程
+
+对每个无 path 的 CID（metadata 和图片都一样）：
+
+1. 后台立即 `pin/add`：本地 Kubo 开始 bitswap 拉取；同一 CID 的在途 pin 跨 worker、跨重试复用。
+2. 同时向上游 gateway 并发要**可校验的字节**，第一个通过校验的写进 Kubo：
+
+   | CID 类型 | 请求 | 校验 | 写入 |
+   |---|---|---|---|
+   | raw（`bafkrei…`） | 任意 gateway 原文件 | sha256 等于 CID digest | `block/put` |
+   | dag-pb（`Qm…` / `bafybei…`），上游专用 gateway | 原文件 | 按 CIDv0 / CIDv1+raw-leaves 参数 `add --only-hash` 重算，必须等于原 CID | `add` |
+   | dag-pb，fallback gateway | `?format=car&dag-scope=all` | CAR 每个块 hash 校验，且包含目标 CID | `dag/import` |
+
+3. 字节进了本地 blockstore，第 1 步的 pin 随即完成；不再等 bitswap 找 provider。
+4. 上游都没有可校验字节时（多见于刚发射，内容还没传播），只给 bitswap `PIN_RESCUE_WAIT` 秒，然后按 `RETRY_FAST`（默认 0.5/1/2/4/8 秒）短重试，再回到 `RETRY_MAX × RETRY_DELAY`。
+5. tokens 表同时记录 `meta_cid`、`meta_status`、图片 `cid` 和 `ready_ms`（收到信号到图片 pin 完成）。
+
+上游内容不需要信任：所有写入 Kubo 的字节都按 CID 校验过。带 path 的引用（`CID/xx.png`）和非 IPFS URL 保持旧逻辑。
 
 ## Kubo 节点调优
 
@@ -63,7 +82,7 @@ curl http://127.0.0.1:8711/images?limit=20 | jq
 ```text
 2026-12-10 09:10:18 INFO fetchd bsc ws subscribed
 2026-12-10 09:10:30 INFO fetchd candidate source=bsc-flap chain=bsc token=0xbd0e... symbol=羴羴 image=empty metadata=cid:bafkreidievn
-2026-12-10 09:10:30 INFO fetchd image ok chain=bsc token=0xbd0e... symbol=羴羴 cid=bafkreidhcef bytes=248210 ms=155
+2026-12-10 09:10:30 INFO fetchd image ok chain=bsc token=0xbd0e... symbol=羴羴 cid=bafkreidhcef bytes=248210 ms=155 source=shrine-bnb meta_cid=bafkreidievn meta=raw/upstream/120ms image=raw/upstream/90ms pin_ms=4 ready_ms=215 attempt=0
 2026-12-10 09:11:17 INFO fetchd heartbeat queue=0 candidates=143 images_ok=73 images_failed=0 retries=0 errors=0
 ```
 
@@ -93,13 +112,15 @@ docker compose down -v
 
 | 链 | 优先路径 | 兜底路径 |
 |---|---|---|
-| BSC | `BSC_WSS` 订阅 Flap Portal `TokenCreated` | `BSC_RPC` HTTP 轮询；Four.meme API 可开关 |
+| BSC | `SHRINE_BNB_WS` 发射台 launch 流（Flap，免 key，事件自带 metadata CID）+ `BSC_WSS` 订阅 Flap Portal `TokenCreated`，两路按 token 去重 | `BSC_RPC` HTTP 轮询；Four.meme API 可开关 |
 | Solana | `PUMPPORTAL_WS` 订阅 new token（PumpPortal/PumpDev 兼容格式） | Chord `/v1/chains/solana/tokens?sort=new` 轮询 |
-| Robinhood Chain | 暂无链上事件适配器 | Chord `/v1/rh/tokens` 轮询，默认只取 `meme` tag |
+| Robinhood Chain | 暂无带 metadata 的实时流 | Chord `/v1/rh/tokens` 轮询，默认只取 `meme` tag |
+
+调研过但没接入的发射台流：pump.fun 前端 NATS（`prod-v2.nats.realtime.pump.fun`）能鉴权但 `newCoinCreated.prod` 已无消息；pump.fun Socket.IO 返回 404/530；Shrine 的 Four.meme 事件和 Robinhood 事件不带 IPFS metadata（Four.meme 图片是 HTTPS）。
 
 图片处理规则：
 
-1. 如果 metadata/image 已经是 IPFS 引用：本地 gateway 与上游 gateway 并发 race，成功后 `pin/add` 原 CID。
+1. 如果 metadata/image 已经是 IPFS 引用：按上面的「IPFS 预热流程」校验后写入 Kubo 并 pin 原 CID。
 2. 如果图片是普通 HTTPS URL：下载校验后用 `ipfs add --pin` 生成你们自己的 CID。
 3. 同一 CID 去重；普通 URL 用 URL hash 去重。
 4. 记录 token → CID 映射，消费方可以查询 `/tokens/<chain>/<token>`。
@@ -120,11 +141,15 @@ docker compose down -v
 | `SOLANA_CHORD_POLL` | `1` | 即使配置了 Solana WS，也保留 Chord 补偿轮询 |
 | `WORKERS` | `4` | 并发取图 worker 数 |
 | `QUEUE_SIZE` | `500` | 内存队列长度，满了丢弃并计数 |
-| `RETRY_MAX` / `RETRY_DELAY` | `2` / `15` | 取图失败后的内存重试次数与基础秒数 |
+| `SHRINE_BNB_WS` | Shrine BNB launch WS（`protocols=FLAP`） | 发射台原生流，设空关闭 |
+| `RETRY_FAST` | `0.5,1,2,4,8` | IPFS 内容未就绪时的短重试间隔秒数 |
+| `RETRY_MAX` / `RETRY_DELAY` | `2` / `15` | 短重试用完后的重试次数与基础秒数 |
+| `META_TIMEOUT` | `5` | metadata 单轮 race 超时秒数 |
+| `PIN_RESCUE_WAIT` | `3` | 上游无可校验字节时等 bitswap 的秒数 |
 | `LOG_LEVEL` | `INFO` | 日志级别 |
 | `LOG_HEARTBEAT_INTERVAL` | `60` | 无新币时也输出 heartbeat 的间隔秒数 |
 | `FETCH_TIMEOUT` / `RACE_TIMEOUT` | `20` / `25` | 单源/并发 race 超时秒数 |
-| `IPFS_FALLBACK_GATEWAYS` | `https://gateway.pinata.cloud` | IPFS 图片 race 的额外 gateway，逗号分隔；设空可关闭 |
+| `IPFS_FALLBACK_GATEWAYS` | `https://ipfs.filebase.io,https://gateway.pinata.cloud` | 可校验拉取用的 gateway，需支持 `?format=car`，逗号分隔 |
 | `PUBLIC_GATEWAY` | `http://127.0.0.1:8088` | `/tokens` API 返回 `gateway_url` 时使用 |
 
 ## 查询 API
@@ -135,7 +160,11 @@ docker compose down -v
 curl http://127.0.0.1:8711/health
 ```
 
-返回 counters、队列长度、启用/正在运行的数据源、最近错误。
+返回 counters、队列长度、启用/正在运行的数据源、最近错误，以及：
+
+- `latency`：`meta_ms` / `image_ms` / `pin_ms` / `ready_ms` 按链的 p50/p90/p99，`ready_ms.source.*` 按来源，`event_lag_ms.source.*` 是链上时间戳到收到信号的延迟；
+- `source_race`：每个来源首到 token 的次数、作为重复到达的次数和平均落后毫秒；
+- counters 里的 `ipfs_import_raw/car/readd/bitswap` 是每种写入方式的次数，`meta_pin_ok/failed` 是 metadata pin 结果。
 
 ### 最近图片
 

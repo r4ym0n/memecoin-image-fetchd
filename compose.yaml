@@ -50,18 +50,22 @@ services:
       QUEUE_SIZE: ${QUEUE_SIZE:-500}
       RETRY_MAX: ${RETRY_MAX:-2}
       RETRY_DELAY: ${RETRY_DELAY:-15}
+      RETRY_FAST: ${RETRY_FAST-0.5,1,2,4,8}
       LOG_LEVEL: ${LOG_LEVEL:-INFO}
       LOG_HEARTBEAT_INTERVAL: ${LOG_HEARTBEAT_INTERVAL:-60}
       FETCH_TIMEOUT: ${FETCH_TIMEOUT:-20}
       RACE_TIMEOUT: ${RACE_TIMEOUT:-25}
+      META_TIMEOUT: ${META_TIMEOUT:-5}
       PIN_WAIT: ${PIN_WAIT:-45}
-      IPFS_FALLBACK_GATEWAYS: ${IPFS_FALLBACK_GATEWAYS-https://gateway.pinata.cloud}
+      PIN_RESCUE_WAIT: ${PIN_RESCUE_WAIT:-3}
+      IPFS_FALLBACK_GATEWAYS: ${IPFS_FALLBACK_GATEWAYS-https://ipfs.filebase.io,https://gateway.pinata.cloud}
 
       ENABLE_BSC: ${ENABLE_BSC:-1}
       ENABLE_SOLANA: ${ENABLE_SOLANA:-1}
       ENABLE_ROBINHOOD: ${ENABLE_ROBINHOOD:-1}
       ENABLE_FOURMEME: ${ENABLE_FOURMEME:-0}
 
+      SHRINE_BNB_WS: ${SHRINE_BNB_WS-wss://api.shrine.trade/bnb/api/launches/ws?protocols=FLAP}
       BSC_RPC: ${BSC_RPC:-https://bsc-rpc.publicnode.com}
       BSC_WSS: ${BSC_WSS:-}
       BSC_LOOKBACK: ${BSC_LOOKBACK:-1200}
