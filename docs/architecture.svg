@@ -6,8 +6,8 @@
 <rect x="815" y="95" width="325" height="290" rx="12" fill="none" stroke="#d79b00" stroke-width="2" stroke-dasharray="7 5"/>
 <text x="900" y="117" text-anchor="middle" font-size="14" font-family="Arial, PingFang SC, Microsoft YaHei, sans-serif" font-weight="bold" fill="#222">ipfs container</text>
 <rect x="40" y="80" width="220" height="70" rx="10" fill="#dae8fc" stroke="#6c8ebf" stroke-width="2"/>
-<text x="150.0" y="107.0" text-anchor="middle" font-size="12" font-family="Arial, PingFang SC, Microsoft YaHei, sans-serif" font-weight="normal" fill="#222">BSC public RPC / WS</text>
-<text x="150.0" y="124.0" text-anchor="middle" font-size="12" font-family="Arial, PingFang SC, Microsoft YaHei, sans-serif" font-weight="normal" fill="#222">Flap Portal TokenCreated</text>
+<text x="150.0" y="107.0" text-anchor="middle" font-size="12" font-family="Arial, PingFang SC, Microsoft YaHei, sans-serif" font-weight="normal" fill="#222">BSC: Shrine launch WS</text>
+<text x="150.0" y="124.0" text-anchor="middle" font-size="12" font-family="Arial, PingFang SC, Microsoft YaHei, sans-serif" font-weight="normal" fill="#222">+ Flap TokenCreated logs</text>
 <rect x="40" y="175" width="220" height="70" rx="10" fill="#dae8fc" stroke="#6c8ebf" stroke-width="2"/>
 <text x="150.0" y="202.0" text-anchor="middle" font-size="12" font-family="Arial, PingFang SC, Microsoft YaHei, sans-serif" font-weight="normal" fill="#222">Solana PumpDev/PumpPortal WS</text>
 <text x="150.0" y="219.0" text-anchor="middle" font-size="12" font-family="Arial, PingFang SC, Microsoft YaHei, sans-serif" font-weight="normal" fill="#222">subscribeNewToken</text>
@@ -19,13 +19,13 @@
 <text x="150.0" y="398.0" text-anchor="middle" font-size="12" font-family="Arial, PingFang SC, Microsoft YaHei, sans-serif" font-weight="normal" fill="#222">Four.meme API</text>
 <text x="150.0" y="415.0" text-anchor="middle" font-size="12" font-family="Arial, PingFang SC, Microsoft YaHei, sans-serif" font-weight="normal" fill="#222">optional, default off</text>
 <rect x="850" y="10" width="250" height="64" rx="10" fill="#fff2cc" stroke="#d6b656" stroke-width="2"/>
-<text x="975.0" y="26.0" text-anchor="middle" font-size="12" font-family="Arial, PingFang SC, Microsoft YaHei, sans-serif" font-weight="normal" fill="#222">Upstream image sources</text>
-<text x="975.0" y="43.0" text-anchor="middle" font-size="12" font-family="Arial, PingFang SC, Microsoft YaHei, sans-serif" font-weight="normal" fill="#222">flap.mypinata.cloud / Pinata</text>
-<text x="975.0" y="60.0" text-anchor="middle" font-size="12" font-family="Arial, PingFang SC, Microsoft YaHei, sans-serif" font-weight="normal" fill="#222">origin HTTPS/CDN</text>
+<text x="975.0" y="26.0" text-anchor="middle" font-size="12" font-family="Arial, PingFang SC, Microsoft YaHei, sans-serif" font-weight="normal" fill="#222">Verifiable IPFS sources</text>
+<text x="975.0" y="43.0" text-anchor="middle" font-size="12" font-family="Arial, PingFang SC, Microsoft YaHei, sans-serif" font-weight="normal" fill="#222">flap.mypinata / Filebase / Pinata</text>
+<text x="975.0" y="60.0" text-anchor="middle" font-size="12" font-family="Arial, PingFang SC, Microsoft YaHei, sans-serif" font-weight="normal" fill="#222">raw / CAR, hash-checked</text>
 <rect x="365" y="105" width="165" height="88" rx="10" fill="#d5e8d4" stroke="#82b366" stroke-width="2"/>
 <text x="447.5" y="133.0" text-anchor="middle" font-size="12" font-family="Arial, PingFang SC, Microsoft YaHei, sans-serif" font-weight="normal" fill="#222">Source adapters</text>
 <text x="447.5" y="150.0" text-anchor="middle" font-size="12" font-family="Arial, PingFang SC, Microsoft YaHei, sans-serif" font-weight="normal" fill="#222">BSC / Solana / RH</text>
-<text x="447.5" y="167.0" text-anchor="middle" font-size="12" font-family="Arial, PingFang SC, Microsoft YaHei, sans-serif" font-weight="normal" fill="#222">normalization + dedupe</text>
+<text x="447.5" y="167.0" text-anchor="middle" font-size="12" font-family="Arial, PingFang SC, Microsoft YaHei, sans-serif" font-weight="normal" fill="#222">dedupe by token, first wins</text>
 <rect x="585" y="113" width="145" height="72" rx="10" fill="#d5e8d4" stroke="#82b366" stroke-width="2"/>
 <text x="657.5" y="141.0" text-anchor="middle" font-size="12" font-family="Arial, PingFang SC, Microsoft YaHei, sans-serif" font-weight="normal" fill="#222">Candidate queue</text>
 <text x="657.5" y="158.0" text-anchor="middle" font-size="12" font-family="Arial, PingFang SC, Microsoft YaHei, sans-serif" font-weight="normal" fill="#222">bounded memory queue</text>
@@ -34,10 +34,10 @@
 <text x="447.5" y="280.0" text-anchor="middle" font-size="12" font-family="Arial, PingFang SC, Microsoft YaHei, sans-serif" font-weight="normal" fill="#222">metadata resolve</text>
 <text x="447.5" y="297.0" text-anchor="middle" font-size="12" font-family="Arial, PingFang SC, Microsoft YaHei, sans-serif" font-weight="normal" fill="#222">image validation + retry</text>
 <rect x="585" y="226" width="145" height="106" rx="10" fill="#d5e8d4" stroke="#82b366" stroke-width="2"/>
-<text x="657.5" y="255.0" text-anchor="middle" font-size="12" font-family="Arial, PingFang SC, Microsoft YaHei, sans-serif" font-weight="normal" fill="#222">Source race</text>
-<text x="657.5" y="272.0" text-anchor="middle" font-size="12" font-family="Arial, PingFang SC, Microsoft YaHei, sans-serif" font-weight="normal" fill="#222">local Kubo gateway</text>
-<text x="657.5" y="289.0" text-anchor="middle" font-size="12" font-family="Arial, PingFang SC, Microsoft YaHei, sans-serif" font-weight="normal" fill="#222">upstream gateway</text>
-<text x="657.5" y="306.0" text-anchor="middle" font-size="12" font-family="Arial, PingFang SC, Microsoft YaHei, sans-serif" font-weight="normal" fill="#222">fallback gateway / origin</text>
+<text x="657.5" y="255.0" text-anchor="middle" font-size="12" font-family="Arial, PingFang SC, Microsoft YaHei, sans-serif" font-weight="normal" fill="#222">Verified race</text>
+<text x="657.5" y="272.0" text-anchor="middle" font-size="12" font-family="Arial, PingFang SC, Microsoft YaHei, sans-serif" font-weight="normal" fill="#222">pin/add (bitswap)</text>
+<text x="657.5" y="289.0" text-anchor="middle" font-size="12" font-family="Arial, PingFang SC, Microsoft YaHei, sans-serif" font-weight="normal" fill="#222">raw: hash → block/put</text>
+<text x="657.5" y="306.0" text-anchor="middle" font-size="12" font-family="Arial, PingFang SC, Microsoft YaHei, sans-serif" font-weight="normal" fill="#222">CAR: blocks → dag/import</text>
 <rect x="365" y="430" width="165" height="88" rx="10" fill="#e1d5e7" stroke="#9673a6" stroke-width="2"/>
 <text x="447.5" y="458.0" text-anchor="middle" font-size="12" font-family="Arial, PingFang SC, Microsoft YaHei, sans-serif" font-weight="normal" fill="#222">SQLite state</text>
 <text x="447.5" y="475.0" text-anchor="middle" font-size="12" font-family="Arial, PingFang SC, Microsoft YaHei, sans-serif" font-weight="normal" fill="#222">dedupe, token→CID</text>
@@ -49,8 +49,8 @@
 <rect x="850" y="125" width="250" height="100" rx="10" fill="#ffe6cc" stroke="#d79b00" stroke-width="2"/>
 <text x="975.0" y="151.0" text-anchor="middle" font-size="12" font-family="Arial, PingFang SC, Microsoft YaHei, sans-serif" font-weight="normal" fill="#222">Local Kubo node</text>
 <text x="975.0" y="168.0" text-anchor="middle" font-size="12" font-family="Arial, PingFang SC, Microsoft YaHei, sans-serif" font-weight="normal" fill="#222">IPFS repo + recursive pins</text>
-<text x="975.0" y="185.0" text-anchor="middle" font-size="12" font-family="Arial, PingFang SC, Microsoft YaHei, sans-serif" font-weight="normal" fill="#222">existing CID: pin/add</text>
-<text x="975.0" y="202.0" text-anchor="middle" font-size="12" font-family="Arial, PingFang SC, Microsoft YaHei, sans-serif" font-weight="normal" fill="#222">HTTPS image: ipfs add --pin</text>
+<text x="975.0" y="185.0" text-anchor="middle" font-size="12" font-family="Arial, PingFang SC, Microsoft YaHei, sans-serif" font-weight="normal" fill="#222">metadata CID + image CID</text>
+<text x="975.0" y="202.0" text-anchor="middle" font-size="12" font-family="Arial, PingFang SC, Microsoft YaHei, sans-serif" font-weight="normal" fill="#222">both pinned (recursive)</text>
 <rect x="850" y="275" width="250" height="70" rx="10" fill="#ffe6cc" stroke="#d79b00" stroke-width="2"/>
 <text x="975.0" y="302.0" text-anchor="middle" font-size="12" font-family="Arial, PingFang SC, Microsoft YaHei, sans-serif" font-weight="normal" fill="#222">Local IPFS gateway</text>
 <text x="975.0" y="319.0" text-anchor="middle" font-size="12" font-family="Arial, PingFang SC, Microsoft YaHei, sans-serif" font-weight="normal" fill="#222">127.0.0.1:8088/ipfs/&lt;cid&gt;</text>
@@ -76,7 +76,7 @@
 <path d="M530,279 L585,279" fill="none" stroke="#666" stroke-width="1.8" marker-end="url(#arrow)"/>
 <text x="557" y="272" text-anchor="middle" font-size="10" font-family="Arial, PingFang SC, Microsoft YaHei, sans-serif" fill="#555">resolve + fetch</text>
 <path d="M730,245 L790,245 L790,42 L850,42" fill="none" stroke="#666" stroke-width="1.8" marker-end="url(#arrow)"/>
-<text x="790" y="32" text-anchor="middle" font-size="10" font-family="Arial, PingFang SC, Microsoft YaHei, sans-serif" fill="#555">HTTP race</text>
+<text x="790" y="32" text-anchor="middle" font-size="10" font-family="Arial, PingFang SC, Microsoft YaHei, sans-serif" fill="#555">verified race</text>
 <path d="M730,300 L790,300 L790,175 L850,175" fill="none" stroke="#666" stroke-width="1.8" marker-end="url(#arrow)"/>
 <text x="790" y="214" text-anchor="middle" font-size="10" font-family="Arial, PingFang SC, Microsoft YaHei, sans-serif" fill="#555">local gateway + pin/import</text>
 <path d="M447,320 L447,430" fill="none" stroke="#666" stroke-width="1.8" marker-end="url(#arrow)"/>
