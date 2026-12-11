@@ -12,6 +12,11 @@ services:
         if [ ! -f "$$IPFS_PATH/config" ]; then
           ipfs init --profile server >/dev/null
         fi
+        # Addresses：server profile 在 kubo v0.43.2 下 API 与 Gateway 都是 /ip4/127.0.0.1（实测导出），
+        # 容器内只监听 loopback 会让 fetchd（走 compose 网络 http://ipfs:5001）与宿主机端口映射全部失败。
+        # 这里必须绑定 0.0.0.0；对外暴露面由 compose 的 ports 控制（目前只发布到宿主机 127.0.0.1）。
+        ipfs config Addresses.API /ip4/0.0.0.0/tcp/5001
+        ipfs config Addresses.Gateway /ip4/0.0.0.0/tcp/8080
         # AcceleratedDHTClient：provider discovery 是冷启动大头，加速客户端 DHT 查询（0.21+ 在 Routing 下）
         ipfs config --json Routing.AcceleratedDHTClient true
         # bloom filter：本地 block 存在性走内存过滤器，避免每次读都查磁盘（128MiB）
