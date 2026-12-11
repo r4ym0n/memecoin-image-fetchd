@@ -1,49 +1,18 @@
 services:
-  ipfs:
-    container_name: memecoin-image-ipfs
-    image: ipfs/kubo:v0.43.2
-    restart: unless-stopped
-    # daemon 启动前在同一容器内幂等写入调优配置（此时无 repo.lock 冲突），再 exec 官方入口。
-    entrypoint: ["/bin/sh", "-c"]
-    command:
-      - |
-        set -e
-        export IPFS_PATH=/data/ipfs
-        if [ ! -f "$$IPFS_PATH/config" ]; then
-          ipfs init --profile server >/dev/null
-        fi
-        # AcceleratedDHTClient：provider discovery 是冷启动大头，加速客户端 DHT 查询（0.21+ 在 Routing 下）
-        ipfs config --json Routing.AcceleratedDHTClient true
-        # bloom filter：本地 block 存在性走内存过滤器，避免每次读都查磁盘（128MiB）
-        ipfs config --json Datastore.BloomFilterSize 134217728
-        # ConnMgr：预热高并发场景避免连接被剪后反复重连
-        ipfs config --json Swarm.ConnMgr '{"Type":"basic","LowWater":600,"HighWater":2000,"GracePeriod":"20s"}'
-        # 容器在 docker NAT 后面，upnp 无意义
-        ipfs config --json Swarm.DisableNatPortMap true
-        # config 以 root 写入会重写为 root 属主；daemon 以 ipfs(1000:100) 运行，归还属主（镜像里无 ipfs 组，用数字 uid:gid）
-        chown -R 1000:100 "$$IPFS_PATH" 2>/dev/null || true
-        exec /sbin/tini -- /usr/local/bin/start_ipfs daemon --migrate=true --enable-gc --agent-version-suffix=docker
-    volumes:
-      - ipfs-repo:/data/ipfs
-    ports:
-      # 本地图片网关：http://127.0.0.1:8088/ipfs/<cid>
-      - "127.0.0.1:8088:8080"
-      # 取图只需要出向拨号；如确实要让外部 peer 回连，再显式打开 4001。
-      # - "4001:4001"
-
   fetchd:
     container_name: memecoin-image-fetchd
     image: memecoin-image-fetchd:0.1.0
     build: .
     restart: unless-stopped
-    depends_on:
-      - ipfs
+    # Kubo 是外部独立实例；跑在宿主机上时用 host.docker.internal 访问
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
     volumes:
       - fetchd-data:/data
     environment:
-      IPFS_API: http://ipfs:5001
-      IPFS_GATEWAY: http://ipfs:8080
-      PUBLIC_GATEWAY: ${PUBLIC_GATEWAY:-http://127.0.0.1:8088}
+      IPFS_API: ${IPFS_API:?set IPFS_API to your Kubo RPC, e.g. http://host.docker.internal:5001}
+      IPFS_GATEWAY: ${IPFS_GATEWAY:?set IPFS_GATEWAY to your Kubo gateway, e.g. http://host.docker.internal:8080}
+      PUBLIC_GATEWAY: ${PUBLIC_GATEWAY:-http://127.0.0.1:8080}
       STATE_DB: /data/memecoin-image-fetchd.sqlite
       PORT: "8711"
       WORKERS: ${WORKERS:-4}
@@ -87,5 +56,4 @@ services:
       retries: 3
 
 volumes:
-  ipfs-repo:
   fetchd-data:

@@ -25,7 +25,7 @@ IPFS 不是 CDN；它解决的是**冷启动提前**和**本地热缓存**。生
 3. IPFS 两跳都预热：metadata CID → JSON 里的 `image` → 图片 CID。每一跳都是「后台 `pin add` + 并发取可校验字节直接写入 Kubo」，见下方「IPFS 预热流程」。
 4. 普通 HTTPS 图片下载校验后 `ipfs add --pin`，生成本地 CID。
 5. SQLite 记录 dedupe、token→CID、counters 和处理结果。
-6. 消费方通过 fetchd `:8711` 查 token→CID；真实图片流量走 Kubo `:8088`，命中已预热 block。
+6. 消费方通过 fetchd `:8711` 查 token→CID；真实图片流量走外部 Kubo gateway，命中已预热 block。
 
 ## IPFS 预热流程
 
@@ -46,24 +46,75 @@ IPFS 不是 CDN；它解决的是**冷启动提前**和**本地热缓存**。生
 
 上游内容不需要信任：所有写入 Kubo 的字节都按 CID 校验过。带 path 的引用（`CID/xx.png`）和非 IPFS URL 保持旧逻辑。
 
-## Kubo 节点调优
+## 外部 Kubo 与持久化调优
 
-`compose.yaml` 里的 `ipfs-init` 一次性容器会在 daemon 启动前幂等写入以下配置（每次 `compose up` 都会重新 apply）：
+本项目只部署加速器 `fetchd`；Kubo 是线上独立实例，fetchd 通过 `.env` 里的 `IPFS_API`（RPC，pin/import 用）和 `IPFS_GATEWAY` 连接。用户图片流量直接打 Kubo gateway，不经过 fetchd。
+
+调优参数写进 Kubo repo 的 `config`，持久化，重启 daemon 生效（幂等，可重复执行）：
+
+```bash
+# 宿主机直接跑 kubo
+IPFS_PATH=/path/to/ipfs-repo sh scripts/kubo-tune.sh
+# kubo 跑在容器里
+docker exec -i <kubo-container> sh < scripts/kubo-tune.sh
+# 然后重启 kubo daemon
+```
+
+脚本内容（[`scripts/kubo-tune.sh`](scripts/kubo-tune.sh)），已在 Kubo v0.43.2 上验证：
+
+```bash
+ipfs config --json Routing.AcceleratedDHTClient true
+ipfs config --json Internal.Bitswap.ProviderSearchDelay '"0s"'
+ipfs config --json Datastore.BloomFilterSize 134217728
+ipfs config --json Datastore.BlockKeyCacheSize 1048576
+ipfs config --json Swarm.ConnMgr '{"Type":"basic","LowWater":600,"HighWater":2000,"GracePeriod":"20s"}'
+ipfs config --json Gateway.RetrievalTimeout '"10s"'
+```
 
 | 配置 | 值 | 理由 |
 |---|---|---|
-| `Routing.AcceleratedDHTClient` | `true` | provider discovery 是冷启动大头，加速客户端 DHT 查询 |
-| `Datastore.BloomFilterSize` | `134217728`（128MiB） | block 存在性走内存过滤器，本地读不查磁盘 |
-| `Swarm.ConnMgr.HighWater/LowWater` | `2000/600` | 高并发预热下避免连接被剪后反复重连 |
-| `Swarm.DisableNatPortMap` | `true` | 容器在 docker NAT 后，upnp 无意义 |
+| `Routing.AcceleratedDHTClient` | `true` | provider discovery 是冷启动大头，加速 DHT 查询 |
+| `Internal.Bitswap.ProviderSearchDelay` | `0s`（默认 1s） | 邻居没有时立即查 provider，未命中少等 1 秒 |
+| `Datastore.BloomFilterSize` | `134217728`（128MiB） | "本地肯定没有"的判断走内存 |
+| `Datastore.BlockKeyCacheSize` | `1048576`（默认 65536，约 200MB 内存） | 热 CID 的存在性/大小走内存，少一次 flatfs `stat` |
+| `Swarm.ConnMgr` | `2000/600` | 避免连接被剪后反复重连 |
+| `Gateway.RetrievalTimeout` | `10s`（默认 30s） | 找不到内容的请求尽早 504，不长时间占住连接 |
 
-中期还能做：自建 [someguy](https://github.com/ipfs/someguy) delegated router 缓存 provider 查询结果；如果确认有稳定大 provider，再配 `Peering.Peers` 固定连接。
+`Gateway.MaxConcurrentRequests` 默认 4096，超限返回 429；没看到 429 就不用调。bitswap worker 数（`Internal.Bitswap.*WorkerCount`）影响的是给其他 peer 供块，不是本机 gateway 读，按官方文档看 `ipfs_bitswap_pending_tasks` 持续堆积再调。
+
+## 用户访问 QPS 上升后变慢
+
+本机压测（8 核，Kubo v0.43.2，开环固定速率，随机取已预热图片）：
+
+| 条件 | 20 QPS | 35 QPS | 45 QPS | 55 QPS | 100 / 300 QPS |
+|---|---|---|---|---|---|
+| 不限带宽，平均 / p50 | — | — | 9 / 3 ms | — | 3 / 2–3 ms |
+| Kubo 出口限 50Mbps，平均 / p50 | 70 / 7 ms | 849 / 218 ms | 1696 / 561 ms | 4557 / 1358 ms | — |
+
+结论：本地命中时 Kubo 自身 300 QPS 仍是个位数毫秒，**拐点来自出口带宽**。图片平均约 135KiB（p90 约 300KiB，p99 约 1.8MiB），2700 次/分钟 = 45 QPS ≈ 50Mbps 平均出口，峰值更高；带宽打满后请求排队，耗时随 QPS 非线性上涨。这和线上"超过 2700/分钟，平均 500ms → 3s+"的现象一致。另外平均 500ms 远高于本地命中的几毫秒，说明还有一部分请求是未命中（要去网络找 provider）或网络 RTT 本身较高。
+
+线上确认方法（在 Kubo 机器上，高峰期跑）：
+
+```bash
+sar -n DEV 1 10                      # 出口 txkB/s 是否贴着带宽上限
+ipfs stats bw --interval 1s          # Kubo 自身收发速率
+curl -s http://127.0.0.1:5001/debug/metrics/prometheus | grep -E '^ipfs_bitswap_(pending|active)'
+# 抽样一个慢请求的 CID，确认是本地命中还是未命中
+ipfs block stat --offline <cid>      # 报错 = 本地没有，会走网络
+```
+
+优化方向（参数解决不了带宽）：
+
+1. **加出口带宽或多台 gateway 分摊**：最直接。
+2. **减少每次请求的字节**：前端列表用缩略图（256px WebP 通常是原图的几分之一到十分之一），原图只在详情页加载。
+3. **让客户端/边缘不重复拉**：Kubo 对 `/ipfs/<cid>` 返回 `Cache-Control: public, max-age=29030400, immutable`，确认前面的反向代理没有把它覆盖掉。
+4. **压低未命中**：fetchd 预热覆盖越全，走网络的请求越少；上面的 `ProviderSearchDelay`、`RetrievalTimeout` 只改善未命中那部分。
 
 ## 一键启动
 
 ```bash
 cp .env.example .env
-# 编辑 .env，填入自己的 BSC_WSS / PUMPPORTAL_WS 等 endpoint
+# 编辑 .env：IPFS_API / IPFS_GATEWAY 指向你们的 Kubo（必填），再填 BSC_WSS / PUMPPORTAL_WS 等 endpoint
 docker compose up -d --build
 ```
 
@@ -93,7 +144,7 @@ curl http://127.0.0.1:8711/images?limit=20 | jq
 docker compose down
 ```
 
-停止并删除本地 IPFS repo 与 SQLite 状态（谨慎）：
+停止并删除 fetchd 的 SQLite 状态（谨慎；不影响外部 Kubo 里已 pin 的内容）：
 
 ```bash
 docker compose down -v
@@ -103,10 +154,9 @@ docker compose down -v
 
 | 服务 | 作用 | 默认地址 |
 |---|---|---|
-| `ipfs` | 本地 Kubo 节点，负责 pin、本地 gateway、向外提供 blocks | `http://127.0.0.1:8088/ipfs/<cid>` |
 | `fetchd` | 新币监听、metadata 解析、图片并发拉取、导入 IPFS、查询 API | `http://127.0.0.1:8711` |
 
-默认不把 IPFS swarm `4001` 暴露到宿主机。取图只需要出向拨号；如果你明确要让外部 peer 回连，再打开 compose 里的端口映射，并自行处理安全策略。
+Kubo 不在本 compose 里。fetchd 容器需要能访问 Kubo 的 RPC（默认 `5001`）和 gateway（默认 `8080`）：Kubo 跑在同一台宿主机时用 `http://host.docker.internal:5001`（compose 已配 `host-gateway`，且 Kubo 的 `Addresses.API` 不能只绑 `127.0.0.1`，可绑 docker 网桥地址如 `172.17.0.1`），在别的机器就填内网 IP。Kubo RPC 等同管理员权限，不要暴露到公网。
 
 ## 数据源策略
 
@@ -150,7 +200,9 @@ docker compose down -v
 | `LOG_HEARTBEAT_INTERVAL` | `60` | 无新币时也输出 heartbeat 的间隔秒数 |
 | `FETCH_TIMEOUT` / `RACE_TIMEOUT` | `20` / `25` | 单源/并发 race 超时秒数 |
 | `IPFS_FALLBACK_GATEWAYS` | `https://ipfs.filebase.io,https://gateway.pinata.cloud` | 可校验拉取用的 gateway，需支持 `?format=car`，逗号分隔 |
-| `PUBLIC_GATEWAY` | `http://127.0.0.1:8088` | `/tokens` API 返回 `gateway_url` 时使用 |
+| `IPFS_API` | 必填 | 外部 Kubo RPC，例 `http://host.docker.internal:5001` |
+| `IPFS_GATEWAY` | 必填 | 外部 Kubo gateway，fetchd 自检用 |
+| `PUBLIC_GATEWAY` | `http://127.0.0.1:8080` | `/tokens` API 返回 `gateway_url` 时使用 |
 
 ## 查询 API
 
@@ -188,7 +240,7 @@ curl http://127.0.0.1:8711/tokens/robinhood/<token-or-id>
   "symbol": "ABC",
   "cid": "bafy...",
   "status": "ok",
-  "gateway_url": "http://127.0.0.1:8088/ipfs/bafy..."
+  "gateway_url": "http://127.0.0.1:8080/ipfs/bafy..."
 }
 ```
 
@@ -205,7 +257,7 @@ uv run --no-project --with pytest --with websockets==15.0.1 python -m pytest -q 
 ## 安全说明
 
 - 对普通 HTTPS metadata/image URL 做了基础 SSRF 防护：拒绝私网、环回、链路本地、组播等地址，并校验重定向目标。
-- 这不是完整出口隔离。生产环境仍建议给 `fetchd` 配 egress firewall/proxy，只允许必要的公网 80/443 与 IPFS 容器网络。
+- 这不是完整出口隔离。生产环境仍建议给 `fetchd` 配 egress firewall/proxy，只允许必要的公网 80/443 与 Kubo RPC 地址。
 - SVG 当前按图片放行；如果前端会直接内联渲染 SVG，消费侧应改用 `<img>` 或做额外 sanitization。
 
 ## 当前边界

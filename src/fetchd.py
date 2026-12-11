@@ -1547,7 +1547,7 @@ def parse_args():
     ap = argparse.ArgumentParser()
     ap.add_argument("--ipfs-api", default=os.environ.get("IPFS_API", "http://127.0.0.1:5001"))
     ap.add_argument("--ipfs-gateway", default=os.environ.get("IPFS_GATEWAY", "http://127.0.0.1:8080"))
-    ap.add_argument("--public-gateway", default=os.environ.get("PUBLIC_GATEWAY", "http://127.0.0.1:8088"))
+    ap.add_argument("--public-gateway", default=os.environ.get("PUBLIC_GATEWAY", "http://127.0.0.1:8080"))
     ap.add_argument("--state", default=os.environ.get("STATE_DB", "/data/memecoin-image-fetchd.sqlite"))
     ap.add_argument("--bind", default=os.environ.get("BIND", "0.0.0.0"))
     ap.add_argument("--port", type=int, default=int(os.environ.get("PORT", "8711")))
